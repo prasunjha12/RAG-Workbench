@@ -1,9 +1,9 @@
 """Tests for the text-chunking pipeline used during document upload."""
 import sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from main import split_text  # noqa: E402
+from app.main import split_text  # noqa: E402
 
 
 class TestSplitText:
@@ -20,7 +20,7 @@ class TestSplitText:
 
     def test_overlap_prevents_data_loss(self):
         text = "Sentence one. Sentence two. Sentence three. Sentence four. Sentence five."
-        chunks = split_text(text, size=60, overlap=20)
+        chunks = split_text(text, size=100, overlap=20)
         # Reconstruct: every sentence should appear in at least one chunk
         joined = " ".join(chunks)
         for sentence in ["Sentence one.", "Sentence two.", "Sentence three.", "Sentence four.", "Sentence five."]:

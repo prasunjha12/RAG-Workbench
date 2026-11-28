@@ -3,26 +3,36 @@ import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import provider  # noqa: E402
-import main  # noqa: E402
+from app import provider  # noqa: E402
+import app.main  # noqa: E402
 
 
 class FakeConn:
-    def __init__(self, rows=None, rowcount=1):
-        self._rows = rows or []
+    def __init__(self, retrieval_row=None, docs_rows=None, case_row=None, rowcount=1):
+        self.retrieval_row = retrieval_row
+        self.docs_rows = docs_rows or []
+        self.case_row = case_row
         self._rowcount = rowcount
         self.closed = False
+        self._last_query = ""
 
     def execute(self, *args, **kwargs):
+        self._last_query = args[0] if args else ""
         return self
 
     def fetchall(self):
-        return self._rows
+        if "documents" in self._last_query:
+            return self.docs_rows
+        return []
 
     def fetchone(self):
-        return self._rows[0] if self._rows else None
+        if "retrievals" in self._last_query:
+            return self.retrieval_row
+        if "cases" in self._last_query:
+            return self.case_row
+        return None
 
     def __enter__(self):
         return self
@@ -52,18 +62,18 @@ class TestGeneration:
             {"id": "doc-1", "filename": "wifi.txt", "chunk_size": 1000, "chunk_overlap": 150},
         ]
 
-        fake_conn = FakeConn(rows=[retrieval_row, docs_rows[0]])
+        fake_conn = FakeConn(retrieval_row=retrieval_row, docs_rows=docs_rows)
 
         def fake_connect(*args, **kwargs):
             return fake_conn
 
-        with patch.object(main, "connect", side_effect=fake_connect), \
+        with patch.object(app.main, "connect", side_effect=fake_connect), \
              patch.object(provider, "answer", return_value=("Restart the router to fix Wi-Fi.", "openai/gpt-5-nano")), \
              patch("app.main.uuid.uuid4", return_value="run-123"), \
              patch("app.main.datetime") as mock_dt:
             mock_dt.now.return_value.isoformat.return_value = "2026-01-01T00:00:00+00:00"
             from fastapi.testclient import TestClient
-            client = TestClient(main.app)
+            client = TestClient(app.main.app)
             resp = client.post("/api/runs", json={"retrieval_id": "ret-1"})
 
         assert resp.status_code == 200, resp.text
@@ -94,18 +104,18 @@ class TestGeneration:
             "relevant_chunk_ids": ["c1"],
         }
 
-        fake_conn = FakeConn(rows=[retrieval_row, docs_rows[0], case_row])
+        fake_conn = FakeConn(retrieval_row=retrieval_row, docs_rows=docs_rows, case_row=case_row)
 
         def fake_connect(*args, **kwargs):
             return fake_conn
 
-        with patch.object(main, "connect", side_effect=fake_connect), \
+        with patch.object(app.main, "connect", side_effect=fake_connect), \
              patch.object(provider, "answer", return_value=("Restart the router now to fix Wi-Fi.", "openai/gpt-5-nano")), \
              patch("app.main.uuid.uuid4", return_value="run-456"), \
              patch("app.main.datetime") as mock_dt:
             mock_dt.now.return_value.isoformat.return_value = "2026-01-01T00:00:00+00:00"
             from fastapi.testclient import TestClient
-            client = TestClient(main.app)
+            client = TestClient(app.main.app)
             resp = client.post("/api/runs", json={"retrieval_id": "ret-2", "case_id": "case-1"})
 
         assert resp.status_code == 200, resp.text
@@ -124,28 +134,28 @@ class TestGeneration:
             "config": {"top_k": 5},
             "retrieval_ms": 10.0,
         }
-        fake_conn = FakeConn(rows=[retrieval_row])
+        fake_conn = FakeConn(retrieval_row=retrieval_row)
 
         def fake_connect(*args, **kwargs):
             return fake_conn
 
-        with patch.object(main, "connect", side_effect=fake_connect):
+        with patch.object(app.main, "connect", side_effect=fake_connect):
             from fastapi.testclient import TestClient
-            client = TestClient(main.app)
+            client = TestClient(app.main.app)
             resp = client.post("/api/runs", json={"retrieval_id": "ret-empty"})
 
         assert resp.status_code == 422
         assert "No context was retrieved" in resp.json()["detail"]
 
     def test_generate_missing_retrieval_returns_404(self):
-        fake_conn = FakeConn(rows=[])
+        fake_conn = FakeConn(retrieval_row=None)
 
         def fake_connect(*args, **kwargs):
             return fake_conn
 
-        with patch.object(main, "connect", side_effect=fake_connect):
+        with patch.object(app.main, "connect", side_effect=fake_connect):
             from fastapi.testclient import TestClient
-            client = TestClient(main.app)
+            client = TestClient(app.main.app)
             resp = client.post("/api/runs", json={"retrieval_id": "missing"})
 
         assert resp.status_code == 404

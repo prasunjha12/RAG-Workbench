@@ -4,10 +4,10 @@ import sys
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "app"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import provider  # noqa: E402
-import main  # noqa: E402
+from app import provider  # noqa: E402
+import app.main  # noqa: E402
 
 
 class FakeConn:
@@ -50,10 +50,10 @@ class TestRetrieval:
         fake_conn = FakeConn(rows=fake_rows)
 
         with patch.object(provider, "embed", return_value=[fake_embedding]), \
-             patch.object(main, "connect", return_value=fake_conn), \
+             patch.object(app.main, "connect", return_value=fake_conn), \
              patch("app.main.uuid.uuid4", return_value="fixed-id"):
             from fastapi.testclient import TestClient
-            client = TestClient(main.app)
+            client = TestClient(app.main.app)
             resp = client.post("/api/retrievals", json={"question": "test query", "top_k": 5})
 
         assert resp.status_code == 200, resp.text
@@ -70,9 +70,9 @@ class TestRetrieval:
         fake_conn = FakeConn(rows=[])
 
         with patch.object(provider, "embed", return_value=[fake_embedding]), \
-             patch.object(main, "connect", return_value=fake_conn):
+             patch.object(app.main, "connect", return_value=fake_conn):
             from fastapi.testclient import TestClient
-            client = TestClient(main.app)
+            client = TestClient(app.main.app)
             resp = client.post("/api/retrievals", json={
                 "question": "filtered query",
                 "document_ids": ["doc-1", "doc-2"],
@@ -88,9 +88,9 @@ class TestRetrieval:
         fake_conn = FakeConn(rows=[])
 
         with patch.object(provider, "embed", return_value=[fake_embedding]), \
-             patch.object(main, "connect", return_value=fake_conn):
+             patch.object(app.main, "connect", return_value=fake_conn):
             from fastapi.testclient import TestClient
-            client = TestClient(main.app)
+            client = TestClient(app.main.app)
             resp = client.post("/api/retrievals", json={"question": "nothing here"})
 
         assert resp.status_code == 200
@@ -100,7 +100,7 @@ class TestRetrieval:
     def test_embedding_failure_returns_502(self):
         with patch.object(provider, "embed", side_effect=RuntimeError("down")):
             from fastapi.testclient import TestClient
-            client = TestClient(main.app)
+            client = TestClient(app.main.app)
             resp = client.post("/api/retrievals", json={"question": "boom"})
 
         assert resp.status_code == 502
