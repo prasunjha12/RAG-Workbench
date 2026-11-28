@@ -1,4 +1,10 @@
-"""OpenRouter transport for the V1 embedding and generation models."""
+"""OpenRouter transport for the V1 embedding and generation models.
+
+Supports an offline mock mode (RAG_WORKBENCH_MOCK=1) that generates
+deterministic fake embeddings and answers without calling OpenRouter. Useful
+for local development, CI, and demos without an API key.
+"""
+import hashlib
 import math
 import os
 
@@ -10,22 +16,31 @@ BASE_URL = 'https://openrouter.ai/api/v1'
 EMBED_MODEL = os.getenv('OPENROUTER_EMBEDDING_MODEL', 'openai/text-embedding-3-small')
 CHAT_MODEL = os.getenv('OPENROUTER_CHAT_MODEL', 'openai/gpt-5-nano')
 DIMENSIONS = 1536
+MOCK_MODE = os.getenv('RAG_WORKBENCH_MOCK', '0').strip() == '1'
 
 
 def configured():
-    return bool(os.getenv('OPENROUTER_API_KEY', '').strip())
+    """True when OpenRouter is configured, or when mock mode is active."""
+    return MOCK_MODE or bool(os.getenv('OPENROUTER_API_KEY', '').strip())
+
+
+def mode():
+    return 'mock' if MOCK_MODE else 'openrouter'
 
 
 def client():
     key = os.getenv('OPENROUTER_API_KEY', '').strip()
+    if MOCK_MODE:
+        return None
     if not key:
         raise HTTPException(503, 'Set OPENROUTER_API_KEY in .env and recreate the API container.')
     return OpenAI(api_key=key, base_url=BASE_URL, timeout=90.0, max_retries=1)
 
 
 def configuration():
-    return {'provider': 'openrouter', 'base_url': BASE_URL, 'embedding_model': EMBED_MODEL,
-            'embedding_dimensions': DIMENSIONS, 'chat_model': CHAT_MODEL}
+    return {'provider': mode(), 'base_url': BASE_URL, 'embedding_model': EMBED_MODEL,
+            'embedding_dimensions': DIMENSIONS, 'chat_model': CHAT_MODEL,
+            'mock': MOCK_MODE}
 
 
 def provider_error(exc):
@@ -45,7 +60,20 @@ def provider_error(exc):
     return HTTPException(502, 'OpenRouter returned an invalid response.')
 
 
+def _mock_vector(text: str) -> Vector:
+    """Deterministic pseudo-embedding derived from a hash of the text."""
+    digest = hashlib.sha256(text.encode('utf-8')).digest()
+    # Expand 32 bytes into 1536 floats in [-1, 1]
+    values = []
+    for i in range(DIMENSIONS):
+        byte = digest[i % len(digest)]
+        values.append((byte - 128) / 128.0)
+    return Vector(values)
+
+
 def embed(texts):
+    if MOCK_MODE:
+        return [_mock_vector(t) for t in texts]
     try:
         with client() as api:
             result = api.embeddings.create(model=EMBED_MODEL, input=texts,
@@ -66,6 +94,13 @@ def embed(texts):
 
 
 def answer(question, context):
+    if MOCK_MODE:
+        # Deterministic mock answer that references the context
+        lines = context.strip().split('\n\n')
+        cited = lines[0][:120] if lines else context[:120]
+        answer_text = (f"Based on the provided context, {cited}. "
+                       f"(Mock mode: answer generated without calling OpenRouter.)")
+        return answer_text, 'mock-model'
     try:
         with client() as api:
             result = api.chat.completions.create(model=CHAT_MODEL, messages=[

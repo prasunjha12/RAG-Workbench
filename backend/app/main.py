@@ -97,7 +97,7 @@ def health():
     try:
         with connect() as conn:
             conn.execute("SELECT 1")
-        return {"status": "ok", "provider": "openrouter", "provider_configured": provider.configured()}
+        return {"status": "ok", "provider": provider.mode(), "provider_configured": provider.configured()}
     except Exception as exc:
         raise HTTPException(503, f"Database unavailable: {exc}") from exc
 
